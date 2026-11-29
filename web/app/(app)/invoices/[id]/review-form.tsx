@@ -3,9 +3,9 @@
 import { useActionState, useState, type FormEvent } from "react";
 
 import { saveCorrections, validateInvoice, type ReviewState } from "@/app/actions";
-import type { Invoice, InvoiceLine } from "@/lib/api";
+import type { Invoice, InvoiceLine, Suggestion } from "@/lib/api";
 import { FIELD_GROUPS, FIELDS, flaggedFields, parseReason, type FieldName } from "@/lib/fields";
-import { formatNumber, trimScale } from "@/lib/format";
+import { formatMoney, formatNumber, trimScale } from "@/lib/format";
 
 const INITIAL: ReviewState = { error: null, saved: false };
 const SAVE_FORM = "corrections";
@@ -34,9 +34,7 @@ export function ReviewForm({ invoice }: { invoice: Invoice }) {
   // Where a reason with no field of its own (required_fields) leads: the first flagged field.
   const firstFlagged = FIELD_GROUPS.flatMap((g) => g.fields).find((name) => flagged.has(name)) ?? null;
 
-  function track(event: FormEvent<HTMLFormElement>) {
-    const input = event.target as HTMLInputElement;
-    if (!byName.has(input.name as FieldName)) return;
+  function markDirty(input: HTMLInputElement) {
     const changed = input.value !== input.defaultValue;
     setDirty((previous) => {
       if (previous.has(input.name) === changed) return previous;
@@ -46,6 +44,24 @@ export function ReviewForm({ invoice }: { invoice: Invoice }) {
       return next;
     });
   }
+
+  function track(event: FormEvent<HTMLFormElement>) {
+    const input = event.target as HTMLInputElement;
+    if (byName.has(input.name as FieldName)) markDirty(input);
+  }
+
+  // Applying a suggestion only fills the input: the reviewer still saves, and the save
+  // reruns the checks like any correction.
+  function applySuggestions(entries: [FieldName, Suggestion][]) {
+    for (const [name, suggestion] of entries) {
+      const input = document.getElementById(`field-${name}`) as HTMLInputElement | null;
+      if (!input) continue;
+      input.value = trimScale(suggestion.value);
+      markDirty(input);
+    }
+  }
+
+  const suggestions = Object.entries(invoice.suggestions ?? {}) as [FieldName, Suggestion][];
 
   function focusField(name: string | null) {
     if (!name) return;
@@ -81,6 +97,16 @@ export function ReviewForm({ invoice }: { invoice: Invoice }) {
             })}
           </ul>
         </section>
+      )}
+
+      {!locked && suggestions.length > 0 && (
+        <Suggestions
+          suggestions={suggestions}
+          currency={invoice.currency}
+          applied={dirty}
+          onApply={applySuggestions}
+          labelOf={(name) => byName.get(name)!.label}
+        />
       )}
 
       {/* key: remount with the new values after a save, so the inputs show what is stored. */}
@@ -174,6 +200,70 @@ export function ReviewForm({ invoice }: { invoice: Invoice }) {
         </form>
       )}
     </div>
+  );
+}
+
+const SOURCE_LABELS: Record<Suggestion["source"], string> = {
+  totals: "déduit des deux autres totaux",
+  lines: "calculé depuis les lignes",
+};
+
+function Suggestions({
+  suggestions,
+  currency,
+  applied,
+  onApply,
+  labelOf,
+}: {
+  suggestions: [FieldName, Suggestion][];
+  currency: string | null;
+  applied: ReadonlySet<string>;
+  onApply: (entries: [FieldName, Suggestion][]) => void;
+  labelOf: (name: FieldName) => string;
+}) {
+  const fromLines = suggestions.some(([, s]) => s.source === "lines");
+  const remaining = suggestions.filter(([name]) => !applied.has(name));
+  return (
+    <section className="rounded-xl bg-brand-50 p-4 ring-1 ring-brand-200">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-brand-900">
+          {suggestions.length} suggestion{suggestions.length > 1 ? "s" : ""}
+        </h2>
+        {remaining.length > 1 && (
+          <button type="button" onClick={() => onApply(remaining)} className="text-sm font-medium text-brand-800 hover:underline">
+            Tout appliquer
+          </button>
+        )}
+      </div>
+      <ul className="mt-2 flex flex-col gap-2 text-sm text-brand-900">
+        {suggestions.map(([name, suggestion]) => (
+          <li key={name} className="flex items-center justify-between gap-3">
+            <span className="min-w-0">
+              <span className="font-medium">{labelOf(name)}</span> ·{" "}
+              <span className="tabular-nums">{formatMoney(suggestion.value, currency)}</span>{" "}
+              <span className="text-brand-700">({SOURCE_LABELS[suggestion.source]})</span>
+            </span>
+            {applied.has(name) ? (
+              <span className="shrink-0 text-xs text-brand-700">Appliqué</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onApply([[name, suggestion]])}
+                className="tap shrink-0 rounded-md bg-white px-3 text-sm font-medium text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
+              >
+                Appliquer
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {fromLines && (
+        <p className="mt-3 text-xs text-brand-800">
+          Calcul fondé sur les lignes lues : vérifie sur le document qu&apos;aucune remise, frais de port ou acompte
+          n&apos;est masqué. Enregistre ensuite pour relancer les contrôles.
+        </p>
+      )}
+    </section>
   );
 }
 

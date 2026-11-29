@@ -35,10 +35,13 @@ from invoice_api.review import (
     ReviewError,
     ValidationRequest,
     correct_invoice,
+    stored_extraction,
     to_csv,
     validate_invoice,
     validated_rows,
 )
+from invoice_api.rules import round_money
+from invoice_api.suggestions import suggest_totals
 
 
 @dataclass
@@ -153,6 +156,16 @@ def create_app(
             " order by created_at desc limit 1",
             (invoice_id,),
         ).fetchone()
+        # Values for totals the model could not read; nothing to suggest once validated.
+        suggestions = (
+            {}
+            if invoice["status"] == "validated"
+            else suggest_totals(stored_extraction(conn, invoice))
+        )
+        invoice["suggestions"] = {
+            name: {"value": format(round_money(s.value), "f"), "source": s.source}
+            for name, s in suggestions.items()
+        }
         return invoice
 
     # --- Review (week 3) ----------------------------------------------------------------

@@ -68,12 +68,31 @@ def check_line_amounts(e: InvoiceExtraction) -> Check:
     )
 
 
+def lines_total(e: InvoiceExtraction) -> Decimal | None:
+    """Sum of the line amounts, or None if there is no line or an amount is missing."""
+    amounts = [ln.amount for ln in e.lines]
+    if not amounts or None in amounts:
+        return None
+    return sum(amounts, Decimal(0))  # type: ignore[arg-type]
+
+
+def vat_from_lines(e: InvoiceExtraction) -> Decimal | None:
+    """VAT recomputed from the lines, rounded once per rate; None if an input is missing."""
+    if not e.lines:
+        return None
+    base_by_rate: defaultdict[Decimal, Decimal] = defaultdict(Decimal)
+    for ln in e.lines:
+        if ln.amount is None or ln.vat_rate is None:
+            return None
+        base_by_rate[ln.vat_rate] += ln.amount
+    return sum((round_money(base * rate / 100) for rate, base in base_by_rate.items()), Decimal(0))
+
+
 def check_lines_sum(e: InvoiceExtraction) -> Check:
     """Sum of line amounts = total excluding VAT."""
-    amounts = [ln.amount for ln in e.lines]
-    if e.total_excl_vat is None or not amounts or None in amounts:
+    total = lines_total(e)
+    if e.total_excl_vat is None or total is None:
         return Check("lines_sum", "skip", "total or line amounts missing")
-    total = sum(amounts, Decimal(0))  # type: ignore[arg-type]
     if abs(total - e.total_excl_vat) > TOTAL_TOLERANCE:
         return Check(
             "lines_sum", "fail", f"lines sum to {total}, total excl. VAT is {e.total_excl_vat}"
@@ -85,14 +104,9 @@ def check_vat_amount(e: InvoiceExtraction) -> Check:
     """Total VAT = VAT recomputed from the lines, rounded once per rate."""
     if e.total_vat is None or not e.lines:
         return Check("vat_amount", "skip", "total VAT or lines missing")
-    base_by_rate: defaultdict[Decimal, Decimal] = defaultdict(Decimal)
-    for ln in e.lines:
-        if ln.amount is None or ln.vat_rate is None:
-            return Check("vat_amount", "skip", "a line amount or VAT rate is missing")
-        base_by_rate[ln.vat_rate] += ln.amount
-    expected = sum(
-        (round_money(base * rate / 100) for rate, base in base_by_rate.items()), Decimal(0)
-    )
+    expected = vat_from_lines(e)
+    if expected is None:
+        return Check("vat_amount", "skip", "a line amount or VAT rate is missing")
     if abs(expected - e.total_vat) > TOTAL_TOLERANCE:
         return Check(
             "vat_amount", "fail", f"VAT from lines is {expected}, total VAT is {e.total_vat}"
