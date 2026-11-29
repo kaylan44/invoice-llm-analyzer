@@ -28,7 +28,15 @@ export type InvoiceLine = {
   category_score: number | null;
 };
 
+/** A value computed by the API for a total the model could not read. Never applied by itself. */
+export type Suggestion = {
+  value: string;
+  /** "totals": the two other totals are printed; "lines": computed from the lines. */
+  source: "totals" | "lines";
+};
+
 export type Invoice = InvoiceSummary & {
+  suggestions: Partial<Record<"total_excl_vat" | "total_vat" | "total_incl_vat", Suggestion>>;
   supplier_vat_number: string | null;
   supplier_siret: string | null;
   supplier_match: string | null;

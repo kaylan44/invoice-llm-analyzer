@@ -86,6 +86,35 @@ def test_duplicate_reason_survives_a_correction(api: TestClient) -> None:
     assert invoice["review_reasons"][0].startswith("duplicate:")
 
 
+# --- Suggestions -----------------------------------------------------------------------
+
+
+def test_hidden_totals_come_with_suggestions(api: TestClient, gemini: FakeGemini) -> None:
+    gemini.answer = {**VALID, "total_excl_vat": None, "total_vat": None, "total_incl_vat": None}
+    invoice_id = upload(api)["invoice_id"]
+    invoice = get(api, invoice_id)
+    assert invoice["status"] == "to_review"
+    assert invoice["suggestions"] == {
+        "total_excl_vat": {"value": "333.50", "source": "lines"},
+        "total_vat": {"value": "66.70", "source": "lines"},
+        "total_incl_vat": {"value": "400.20", "source": "lines"},
+    }
+
+    # Applying them is an ordinary correction: the checks run again, the suggestions go.
+    values = {name: s["value"] for name, s in invoice["suggestions"].items()}
+    corrected = api.patch(f"/invoices/{invoice_id}", json=values, headers=AUTH).json()
+    assert corrected["status"] == "pending"
+    assert corrected["suggestions"] == {}
+
+
+def test_validated_invoice_gets_no_suggestion(api: TestClient, gemini: FakeGemini) -> None:
+    gemini.answer = {**VALID, "total_vat": None}
+    invoice_id = upload(api)["invoice_id"]
+    validated = api.post(f"/invoices/{invoice_id}/validate", json={"acknowledge_reasons": True},
+                         headers=AUTH).json()  # fmt: skip
+    assert validated["suggestions"] == {}
+
+
 # --- Validation ------------------------------------------------------------------------
 
 
