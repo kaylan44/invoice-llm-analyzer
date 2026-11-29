@@ -17,6 +17,7 @@ import psycopg
 from psycopg.rows import tuple_row
 
 from invoice_api.checks import run_checks
+from invoice_api.duplicates import SupplierKey, duplicate_reason
 from invoice_api.embeddings import Embedder
 from invoice_api.extraction import extract
 from invoice_api.matching import match_supplier, search_categories
@@ -37,20 +38,6 @@ def create_invoice(conn: psycopg.Connection, file_path: str) -> tuple[UUID, UUID
     assert job is not None
     conn.commit()
     return invoice_id, job[0]
-
-
-def _duplicate_reason(
-    conn: psycopg.Connection, invoice_id: UUID, supplier_id: int | None, number: str | None
-) -> str | None:
-    if supplier_id is None or not number:
-        return None
-    cur = conn.cursor(row_factory=tuple_row)  # row[0] works whatever the connection's format
-    row = cur.execute(
-        "select id from invoices where supplier_id = %s and upper(invoice_number) = upper(%s)"
-        " and id <> %s limit 1",
-        (supplier_id, number, invoice_id),
-    ).fetchone()
-    return f"duplicate: same supplier and invoice number as invoice {row[0]}" if row else None
 
 
 def _save_fields(
@@ -126,7 +113,13 @@ def process_invoice(
 
     reasons = [f"{c.name}: {c.message}" for c in checks if c.outcome == "fail"]
     match = match_supplier(conn, e, embedder=embedder)
-    duplicate = _duplicate_reason(conn, invoice_id, match.supplier_id, e.invoice_number)
+    supplier = SupplierKey.of(
+        supplier_id=match.supplier_id,
+        vat_number=e.supplier_vat_number,
+        siret=e.supplier_siret,
+        name=e.supplier_name,
+    )
+    duplicate = duplicate_reason(conn, invoice_id, supplier, e.invoice_number)
     if duplicate:
         reasons.append(duplicate)
 

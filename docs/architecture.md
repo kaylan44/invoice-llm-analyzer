@@ -97,7 +97,7 @@ Le backend orchestre l'extraction : il reçoit le fichier, appelle Gemini, écri
 - Dates valides, échéance postérieure à l'émission
 - Devise reconnue
 - Format du n° de TVA ou du SIRET
-- Doublon : même fournisseur et même n° de facture déjà en base
+- Doublon : même n° de facture (casse, espaces et ponctuation ignorés) et même fournisseur, reconnu par un seul identifiant commun (fournisseur de référence, n° de TVA, SIRET ou nom normalisé). Ne dépend pas de la table `suppliers`, qui peut ne pas connaître le fournisseur. Signalé, jamais refusé.
 
 **Traitement asynchrone.** Une table `jobs` dans Postgres et les tâches de fond de FastAPI suffisent pour le MVP : pas de Redis ni de file dédiée.
 
