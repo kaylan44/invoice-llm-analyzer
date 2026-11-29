@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict
 
 from invoice_api.checks import run_checks
-from invoice_api.pipeline import _duplicate_reason
+from invoice_api.duplicates import SupplierKey, duplicate_reason
 from invoice_api.schema import Amount, InvoiceExtraction
 
 
@@ -104,9 +104,13 @@ def correct_invoice(
 
     checks = run_checks(stored_extraction(conn, invoice))
     reasons = [f"{c.name}: {c.message}" for c in checks if c.outcome == "fail"]
-    duplicate = _duplicate_reason(
-        conn, invoice_id, invoice["supplier_id"], invoice["invoice_number"]
+    supplier = SupplierKey.of(
+        supplier_id=invoice["supplier_id"],
+        vat_number=invoice["supplier_vat_number"],
+        siret=invoice["supplier_siret"],
+        name=invoice["supplier_name"],
     )
+    duplicate = duplicate_reason(conn, invoice_id, supplier, invoice["invoice_number"])
     if duplicate:
         reasons.append(duplicate)
     conn.execute(

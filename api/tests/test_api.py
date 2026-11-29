@@ -107,6 +107,56 @@ def test_second_upload_of_the_same_invoice_is_flagged_as_duplicate(api: TestClie
     ]
 
 
+# A supplier missing from the reference table (it is empty in production): no supplier_id.
+UNKNOWN_SUPPLIER = {
+    **VALID,
+    "supplier_name": "Bonnin",
+    "supplier_vat_number": "FR71787234301",
+    "supplier_siret": "78723430198055",
+    "invoice_number": "FAC-2026-0937",
+}
+
+
+def reasons_of(api: TestClient, invoice_id: str) -> list[str]:
+    return api.get(f"/invoices/{invoice_id}", headers=AUTH).json()["review_reasons"]
+
+
+def test_duplicate_of_an_unknown_supplier_is_flagged(api: TestClient, gemini: FakeGemini) -> None:
+    gemini.answer = UNKNOWN_SUPPLIER
+    first = upload(api)["invoice_id"]
+    second = upload(api)["invoice_id"]
+    third = upload(api)["invoice_id"]
+    assert reasons_of(api, first) == []
+    expected = [f"duplicate: same supplier and invoice number as invoice {first}"]
+    assert reasons_of(api, second) == expected
+    assert reasons_of(api, third) == expected  # points to the oldest copy
+
+
+def test_duplicate_despite_a_differently_written_number(
+    api: TestClient, gemini: FakeGemini
+) -> None:
+    gemini.answer = UNKNOWN_SUPPLIER
+    upload(api)
+    gemini.answer = {**UNKNOWN_SUPPLIER, "invoice_number": "fac 2026/0937"}
+    assert reasons_of(api, upload(api)["invoice_id"])[0].startswith("duplicate:")
+
+
+def test_duplicate_found_by_name_alone(api: TestClient, gemini: FakeGemini) -> None:
+    gemini.answer = {**UNKNOWN_SUPPLIER, "supplier_vat_number": None, "supplier_siret": None}
+    upload(api)
+    gemini.answer = {**gemini.answer, "supplier_name": "BONNIN"}
+    assert reasons_of(api, upload(api)["invoice_id"])[0].startswith("duplicate:")
+
+
+def test_same_number_from_another_supplier_is_not_a_duplicate(
+    api: TestClient, gemini: FakeGemini
+) -> None:
+    gemini.answer = UNKNOWN_SUPPLIER
+    upload(api)
+    gemini.answer = {**VALID, "invoice_number": "FAC-2026-0937"}  # Papeterie du Rhône
+    assert reasons_of(api, upload(api)["invoice_id"]) == []
+
+
 def test_failed_extraction_goes_to_review(api: TestClient, gemini: FakeGemini) -> None:
     gemini.answer = None  # empty model answer
     invoice_id = upload(api)["invoice_id"]
